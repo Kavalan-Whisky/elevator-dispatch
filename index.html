@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>電梯派梯演算法比較 | Elevator Dispatch</title>
+<style>
+:root{--bg:#101820;--card:#1a2634;--ink:#e9eff6;--mut:#9fb0c3;--acc:#ffd166;--acc2:#6ee7c8;--bad:#ff7b7b;--line:#2c3e52}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 4px;max-width:1100px;margin:auto}h1{font-size:1.5rem;margin:.2em 0}.sub{color:var(--mut);margin:.2em 0 1em}
+main{max-width:1100px;margin:auto;padding:8px 16px 24px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{font-size:1.05rem;margin:.1em 0 .6em}
+canvas{width:100%;height:auto;display:block;background:#0b1119;border-radius:10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{background:#24364c;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:8px 14px;font-size:.95rem;cursor:pointer}
+button.on{background:var(--acc);color:#211806;font-weight:700;border-color:var(--acc)}
+select{background:#24364c;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:8px;font-size:.95rem}
+.grid{display:grid;grid-template-columns:1fr;gap:6px 22px}
+@media(min-width:700px){.grid{grid-template-columns:1fr 1fr}}
+.ctl{display:grid;grid-template-columns:10em 1fr 4.6em;align-items:center;gap:8px;font-size:.92rem}
+.ctl output{text-align:right;font-variant-numeric:tabular-nums;color:var(--acc2)}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+@media(min-width:700px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stat{background:#0b1119;border:1px solid var(--line);border-radius:10px;padding:10px}
+.stat .k{color:var(--mut);font-size:.8rem}.stat .v{font-size:1.2rem;font-weight:700;font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:collapse;font-size:.92rem;font-variant-numeric:tabular-nums}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+.tblwrap{overflow-x:auto}
+.note{color:var(--mut);font-size:.88rem}code{color:var(--acc2)}
+footer{max-width:1100px;margin:auto;padding:0 16px 28px;color:var(--mut);font-size:.85rem}
+</style>
+</head>
+<body>
+<header>
+<h1>🛗 電梯派梯演算法比較</h1>
+<p class="sub">同一批乘客（相同隨機種子）分別用三種派梯策略服務：傳統集體控制 SCAN、目的樓層控制（destination control）、最近車派梯，比較等候與乘車時間。</p>
+</header>
+<main>
+<section class="card">
+<h2>交通情境與演算法</h2>
+<div class="row">
+<label>交通型態
+<select id="selPattern">
+<option value="up-peak">上班尖峰（大廳上行）</option>
+<option value="down-peak">下班尖峰（下行至大廳）</option>
+<option value="interfloor">樓層間交通</option>
+<option value="lunch">午餐混合</option>
+</select></label>
+<label>動畫演算法
+<select id="selAlgo">
+<option value="collective">集體控制 SCAN</option>
+<option value="destination">目的樓層控制</option>
+<option value="nearest">最近車</option>
+</select></label>
+</div>
+<p class="note" id="algoNote"></p>
+<div class="grid" id="controls" style="margin-top:8px"></div>
+</section>
+
+<section class="card">
+<h2>井道動畫</h2>
+<canvas id="shafts" width="900" height="520"></canvas>
+<div class="row" style="margin-top:10px">
+<button id="btnPlay">⏸ 暫停</button>
+<button id="btnRestart">↺ 以目前設定重跑</button>
+<label class="note">模擬速度 <input type="range" id="rngSpeed" min="1" max="60" step="1" value="10" style="width:120px;vertical-align:middle"> <span id="speedVal">10×</span></label>
+<span class="note" id="clock"></span>
+</div>
+<div class="stats" style="margin-top:12px">
+<div class="stat"><div class="k">已送達 / 總乘客</div><div class="v" id="stServed">–</div></div>
+<div class="stat"><div class="k">等候中人數</div><div class="v" id="stWaiting">–</div></div>
+<div class="stat"><div class="k">平均等候（已上車）</div><div class="v" id="stWait">–</div></div>
+<div class="stat"><div class="k">平均乘車（已送達）</div><div class="v" id="stTravel">–</div></div>
+</div>
+</section>
+
+<section class="card">
+<h2>三演算法同場比較（相同乘客流）</h2>
+<div class="row"><button id="btnCompare">▶ 執行比較</button><span class="note" id="compareNote"></span></div>
+<div class="tblwrap" style="margin-top:10px"><table id="cmpTable">
+<thead><tr><th>演算法</th><th>平均等候</th><th>P95 等候</th><th>平均乘車</th><th>平均總時間</th><th>等候&gt;60s</th><th>停靠次數</th><th>行駛樓層</th></tr></thead>
+<tbody id="cmpBody"><tr><td colspan="8" class="note">尚未執行</td></tr></tbody>
+</table></div>
+<canvas id="chart" width="900" height="280" style="margin-top:12px"></canvas>
+<p class="note">圖：平均等候（黃）與平均乘車時間（綠），單位秒。目的樓層控制在上行尖峰把同目的樓層乘客分到同一台車，減少停靠；集體控制只知道呼叫方向；最近車只看距離，容易造成方向反覆與長尾等候。</p>
+</section>
+
+<section class="card">
+<h2>模型說明與簡化（誠實標示）</h2>
+<p class="note">乘客到達為 Poisson 過程（指數間隔，種子化 RNG 可重現）；上行尖峰 85% 由大廳出發、下行尖峰 85% 前往大廳、樓層間為均勻隨機起訖。電梯以固定速度行駛（預設 2.5 m/s ÷ 層高 3.2 m），每次停靠有固定開關門時間；派梯成本以「行駛樓層 ÷ 速度 + 停靠次數 × 門時間」估計。目的樓層控制的指派成本以「迷你模擬」估計：逐台模擬該車完成已承諾乘客並服務新乘客的接客與乘車時間，成本 = 接客時間 + 0.7 × 乘車時間 + 已承諾人數 − 同目的樓層分組獎勵；車輛先接客再依掃描順序送達，途中只順向載客。</p>
+<p class="note">簡化：①無加減速曲線（以固定門時間部分涵蓋停靠損失）；②集體控制實作為「指派給最能順向服務的車 + SCAN 掃描停靠」，真實系統的呼叫分配細節各廠不同；③乘客不放棄、不改目的、上下車瞬間完成（併入門時間）；④無分區（zoning）待機停放策略、無滿載跳過大廳等進階邏輯；⑤單一井道群、無轉乘樓層。結果僅供演算法概念比較，量級不代表任何真實大樓。</p>
+</section>
+</main>
+<footer>免責聲明：本頁為教育用簡化模擬，不得用於真實建築電梯配置、交通分析或法規檢核；實際設計須依建築法規與專業電梯交通模擬軟體評估。</footer>
+
+<script>
+"use strict";
+function mulberry32(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;
+ let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;
+ return ((t^t>>>14)>>>0)/4294967296;};}
+const ALGORITHMS={
+ collective:{label:"集體控制 SCAN",note:"集體控制（collective / SCAN）：乘客只按上/下方向鍵，車沿目前方向掃描停靠同方向呼叫，到最遠呼叫才反向。派梯只看起點與方向，不知道目的樓層。"},
+ destination:{label:"目的樓層控制",note:"目的樓層控制（destination control）：乘客先輸入目的樓層，系統以插入成本＋同目的分組把乘客指派到特定車輛，上行尖峰可大幅減少停靠次數。"},
+ nearest:{label:"最近車",note:"最近車（nearest car）：把呼叫派給距離最近的車，車以最近停靠點優先服務。不考慮方向與目的樓層，簡單但易反覆折返、長尾等候較差。"}
+};
+const PATTERNS=["up-peak","down-peak","interfloor","lunch"];
+function defaultConfig(){return {floors:20,cars:4,capacity:10,ratePerMin:20,durationMin:15,
+ pattern:"up-peak",seed:42,speed:2.5/3.2,doorTime:3.5};}
+function generatePassengers(cfg,seed){
+ const rng=mulberry32(seed===undefined?cfg.seed:seed);
+ const list=[];let t=0,id=0;const horizon=cfg.durationMin*60;
+ const randFloor=()=>2+Math.floor(rng()*(cfg.floors-1)); /* 2..floors */
+ const inter=()=>{let o=1+Math.floor(rng()*cfg.floors),d;
+   do{d=1+Math.floor(rng()*cfg.floors);}while(d===o);return [o,d];};
+ while(true){
+  t+=-Math.log(1-rng())*(60/cfg.ratePerMin);
+  if(t>horizon)break;
+  let o,d;const r=rng();
+  if(cfg.pattern==="up-peak"){ if(r<0.85){o=1;d=randFloor();} else [o,d]=inter(); }
+  else if(cfg.pattern==="down-peak"){ if(r<0.85){o=randFloor();d=1;} else [o,d]=inter(); }
+  else if(cfg.pattern==="lunch"){
+   if(r<0.4){o=1;d=randFloor();} else if(r<0.8){o=randFloor();d=1;} else [o,d]=inter();
+  } else [o,d]=inter();
+  list.push({id:id++,arrival:t,origin:o,dest:d,dir:Math.sign(d-o)});
+ }
+ return list;
+}
+function createSimulation(cfg,algorithm,passengers){
+ const pax=passengers.map(p=>Object.assign({},p,{car:-1,pickup:null,dropoff:null}));
+ const cars=[];
+ for(let i=0;i<cfg.cars;i++)cars.push({id:i,floor:1,dir:0,target:null,dwell:0,
+   onboard:[],assigned:[],stops:0,distance:0,maxLoad:0});
+ return {cfg,algorithm,t:0,passengers:pax,cars,nextArrival:0,served:0,dt:0.1};
+}
+const byId=(sim,id)=>sim.passengers[id];
+function stopFloors(sim,car){
+ const s=[];
+ car.onboard.forEach(id=>s.push({floor:byId(sim,id).dest,type:"dropoff",pid:id}));
+ car.assigned.forEach(id=>s.push({floor:byId(sim,id).origin,type:"pickup",pid:id}));
+ return s;
+}
+function eligibleStops(sim,car){
+ const all=stopFloors(sim,car),full=car.onboard.length>=sim.cfg.capacity;
+ return all.filter(s=>{
+  if(s.type==="dropoff")return true;
+  if(full)return false;
+  if(sim.algorithm==="nearest")return true;
+  const p=byId(sim,s.pid);
+  if(sim.algorithm==="destination"&&!car.onboard.length)return true;
+  if(car.dir===0||p.dir===car.dir)return true;
+  /* opposite-direction pickup only at reversal extreme */
+  return !all.some(x=>(x.floor-s.floor)*car.dir>0);
+ });
+}
+function routeSequence(sim,car,extra){
+ /* greedy nearest feasible stop; dropoff feasible once onboard or pickup sequenced */
+ const onboard=new Set(car.onboard),waiting=new Set(car.assigned);
+ if(extra)waiting.add(extra.id);
+ const seq=[];let at=car.floor;
+ const pax=id=>extra&&id===extra.id?extra:byId(sim,id);
+ while(waiting.size||onboard.size){
+  let best=null;
+  waiting.forEach(id=>{const f=pax(id).origin,d=Math.abs(f-at);
+   if(!best||d<best.d)best={d,floor:f,type:"pickup",pid:id};});
+  onboard.forEach(id=>{const f=pax(id).dest,d=Math.abs(f-at);
+   if(!best||d<best.d)best={d,floor:f,type:"dropoff",pid:id};});
+  seq.push(best);at=best.floor;
+  if(best.type==="pickup"){waiting.delete(best.pid);onboard.add(best.pid);}
+  else onboard.delete(best.pid);
+ }
+ return seq;
+}
+function routeLength(start,seq){let at=start,len=0;seq.forEach(s=>{len+=Math.abs(s.floor-at);at=s.floor;});return len;}
+function estimateTrip(sim,car,p){
+ /* exact-ish estimate: mini-simulate this car serving its committed
+    passengers plus p under the destination policy, no new arrivals */
+ const pax=[];
+ const clone=q=>Object.assign({},q);
+ car.onboard.concat(car.assigned).forEach(id=>{pax[id]=clone(byId(sim,id));});
+ pax[p.id]=Object.assign(clone(p),{car:0,pickup:null,dropoff:null});
+ const fakeCar={id:0,floor:car.floor,dir:car.dir,target:car.target,dwell:car.dwell,
+   onboard:car.onboard.slice(),assigned:car.assigned.concat([p.id]),
+   stops:0,distance:0,maxLoad:car.onboard.length};
+ const fake={cfg:sim.cfg,algorithm:"destination",t:0,passengers:pax,cars:[fakeCar],
+   nextArrival:pax.length,served:0,dt:0.25};
+ while(pax[p.id].dropoff===null&&fake.t<900)stepSimulation(fake,0.25);
+ const q=pax[p.id];
+ return {eta:q.pickup===null?900:q.pickup,
+         travel:q.dropoff===null||q.pickup===null?300:q.dropoff-q.pickup};
+}
+function assignmentScore(sim,car,p,algorithm){
+ const cfg=sim.cfg,dist=Math.abs(car.floor-p.origin);
+ const nStops=new Set(stopFloors(sim,car).map(s=>s.floor)).size;
+ const committed=car.onboard.length+car.assigned.length;
+ /* queueing: a car already committed beyond one full load makes new
+    passengers wait at least another round trip */
+ const queuePenalty=Math.floor(committed/cfg.capacity)*45+committed*1.5;
+ if(algorithm==="nearest")return dist/cfg.speed+nStops*cfg.doorTime+queuePenalty;
+ if(algorithm==="collective"){
+  let floors;
+  if(car.dir===0||((p.origin-car.floor)*car.dir>=0&&p.dir===car.dir))floors=dist;
+  else{
+   const stops=stopFloors(sim,car).map(s=>s.floor);
+   const extreme=stops.length?(car.dir>0?Math.max.apply(null,stops):Math.min.apply(null,stops)):car.floor;
+   floors=Math.abs(extreme-car.floor)+Math.abs(extreme-p.origin)+4; /* reversal penalty */
+  }
+  return floors/cfg.speed+nStops*cfg.doorTime+queuePenalty;
+ }
+ /* destination: estimated passenger time from mini-simulating each car */
+ const est=estimateTrip(sim,car,p);
+ let bonus=0;
+ const others=car.onboard.concat(car.assigned).map(id=>byId(sim,id));
+ if(others.some(q=>q.dest===p.dest))bonus=6;
+ else if(others.some(q=>Math.floor((q.dest-1)/4)===Math.floor((p.dest-1)/4)))bonus=2;
+ return est.eta+0.7*est.travel+committed-bonus;
+}
+function assignPassenger(sim,p){
+ let best=null,bestScore=Infinity;
+ sim.cars.forEach(car=>{
+  const sc=assignmentScore(sim,car,p,sim.algorithm);
+  if(sc<bestScore){bestScore=sc;best=car;}
+ });
+ p.car=best.id;best.assigned.push(p.id);
+ return best;
+}
+function nextTarget(sim,car){
+ const elig=eligibleStops(sim,car);
+ if(!elig.length)return null;
+ const floors=elig.map(s=>s.floor);
+ if(sim.algorithm==="nearest"){
+  return floors.reduce((a,f)=>Math.abs(f-car.floor)<Math.abs(a-car.floor)?f:a,floors[0]);
+ }
+ if(sim.algorithm==="destination"){
+  /* collect assigned passengers, then deliver in sweep order; pick up
+     en route only same-direction passengers ahead of the car */
+  const dests=car.onboard.map(id=>byId(sim,id).dest);
+  if(!dests.length){
+   /* sweep collection: head to the extreme origin in the earliest
+      waiting passenger's direction, collecting on the way back */
+   const pickups=elig.filter(s=>s.type==="pickup");
+   const earliest=pickups.reduce((a,s)=>byId(sim,s.pid).arrival<byId(sim,a.pid).arrival?s:a,pickups[0]);
+   const dir=byId(sim,earliest.pid).dir;
+   const same=pickups.filter(s=>byId(sim,s.pid).dir===dir).map(s=>s.floor);
+   return dir>0?Math.min.apply(null,same):Math.max.apply(null,same);
+  }
+  if(dests.includes(car.floor))return car.floor;
+  const nearestDest=dests.reduce((a,f)=>Math.abs(f-car.floor)<Math.abs(a-car.floor)?f:a,dests[0]);
+  const dir=car.dir!==0?car.dir:Math.sign(nearestDest-car.floor);
+  const aheadDests=dests.filter(f=>(f-car.floor)*dir>0);
+  if(!aheadDests.length)return nearestDest;
+  const farthest=Math.max.apply(null,aheadDests.map(f=>Math.abs(f-car.floor)));
+  const enRoute=elig.filter(s=>s.type==="pickup"&&(s.floor-car.floor)*dir>0&&
+    Math.abs(s.floor-car.floor)<=farthest&&byId(sim,s.pid).dir===dir).map(s=>s.floor);
+  const cands=aheadDests.concat(enRoute);
+  return cands.reduce((a,f)=>Math.abs(f-car.floor)<Math.abs(a-car.floor)?f:a,cands[0]);
+ }
+ /* collective SCAN: nearest eligible ahead, else reverse */
+ if(car.dir!==0){
+  const ahead=floors.filter(f=>(f-car.floor)*car.dir>0);
+  if(ahead.length)return ahead.reduce((a,f)=>Math.abs(f-car.floor)<Math.abs(a-car.floor)?f:a,ahead[0]);
+  const here=floors.filter(f=>f===car.floor);
+  if(here.length)return car.floor;
+ }
+ return floors.reduce((a,f)=>Math.abs(f-car.floor)<Math.abs(a-car.floor)?f:a,floors[0]);
+}
+function arriveStop(sim,car){
+ car.stops++;car.dwell=sim.cfg.doorTime;car.target=null;
+ /* alight */
+ car.onboard=car.onboard.filter(id=>{
+  const p=byId(sim,id);
+  if(p.dest===car.floor){p.dropoff=sim.t;sim.served++;return false;}
+  return true;
+ });
+ /* board assigned, in arrival order, respecting capacity & collective direction */
+ const elig=new Set(eligibleStops(sim,car).filter(s=>s.type==="pickup").map(s=>s.pid));
+ const waitingHere=car.assigned.filter(id=>byId(sim,id).origin===car.floor&&elig.has(id))
+   .sort((a,b)=>byId(sim,a).arrival-byId(sim,b).arrival);
+ for(const id of waitingHere){
+  if(car.onboard.length>=sim.cfg.capacity)break;
+  car.assigned=car.assigned.filter(x=>x!==id);
+  car.onboard.push(id);byId(sim,id).pickup=sim.t;
+ }
+ car.maxLoad=Math.max(car.maxLoad,car.onboard.length);
+ if(!car.onboard.length&&!car.assigned.length)car.dir=0;
+}
+function stepSimulation(sim,dt){
+ dt=dt||sim.dt;
+ while(sim.nextArrival<sim.passengers.length&&sim.passengers[sim.nextArrival].arrival<=sim.t){
+  assignPassenger(sim,sim.passengers[sim.nextArrival]);sim.nextArrival++;
+ }
+ sim.cars.forEach(car=>{
+  if(car.dwell>0){car.dwell-=dt;return;}
+  if(car.target===null){
+   car.target=nextTarget(sim,car);
+   if(car.target===null){car.dir=0;return;}
+   if(car.target===car.floor){arriveStop(sim,car);return;}
+   car.dir=Math.sign(car.target-car.floor);
+  }
+  const step=sim.cfg.speed*dt,from=car.floor;
+  let to=from+Math.sign(car.target-from)*Math.min(step,Math.abs(car.target-from));
+  /* stop at eligible floor crossed en route */
+  const lo=Math.min(from,to),hi=Math.max(from,to);
+  const travelDir=Math.sign(car.target-from);
+  const crossed=eligibleStops(sim,car)
+    .filter(s=>s.floor===car.target||s.type==="dropoff"||sim.algorithm==="nearest"||
+      byId(sim,s.pid).dir===travelDir)
+    .map(s=>s.floor)
+    .filter(f=>Number.isInteger(f)&&f>=lo&&f<=hi&&f!==from)
+    .sort((a,b)=>Math.abs(a-from)-Math.abs(b-from));
+  if(crossed.length)to=crossed[0];
+  car.distance+=Math.abs(to-from);car.floor=to;
+  if(car.floor===car.target||crossed.length)arriveStop(sim,car);
+ });
+ sim.t+=dt;
+ return sim;
+}
+function computeStats(sim){
+ const done=sim.passengers.filter(p=>p.dropoff!==null);
+ const waits=done.map(p=>p.pickup-p.arrival).sort((a,b)=>a-b);
+ const travels=done.map(p=>p.dropoff-p.pickup);
+ const avg=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:0;
+ const pct=(a,q)=>a.length?a[Math.min(a.length-1,Math.floor(q*a.length))]:0;
+ return {served:done.length,total:sim.passengers.length,
+  avgWait:avg(waits),p95Wait:pct(waits,0.95),maxWait:waits.length?waits[waits.length-1]:0,
+  avgTravel:avg(travels),avgTotal:avg(done.map(p=>p.dropoff-p.arrival)),
+  over60:waits.filter(w=>w>60).length,
+  stops:sim.cars.reduce((s,c)=>s+c.stops,0),
+  distance:sim.cars.reduce((s,c)=>s+c.distance,0),
+  maxLoad:Math.max.apply(null,sim.cars.map(c=>c.maxLoad).concat([0])),
+  endTime:sim.t};
+}
+function simulate(cfg,algorithm,passengers){
+ const sim=createSimulation(cfg,algorithm,passengers);
+ const lastArrival=passengers.length?passengers[passengers.length-1].arrival:0;
+ const maxT=lastArrival+7200;
+ while(sim.served<sim.passengers.length&&sim.t<maxT)stepSimulation(sim,sim.dt);
+ return {sim,stats:computeStats(sim)};
+}
+function runComparison(cfg,seed){
+ const pax=generatePassengers(cfg,seed);
+ const results={};
+ Object.keys(ALGORITHMS).forEach(a=>{results[a]=simulate(cfg,a,pax).stats;});
+ return {passengerCount:pax.length,results};
+}
+
+/* ---------------- UI ---------------- */
+const $=id=>document.getElementById(id);
+const CTLS=[
+ ["floors","樓層數",5,40,1,v=>v.toFixed(0)],
+ ["cars","電梯台數",1,8,1,v=>v.toFixed(0)],
+ ["capacity","每台容量（人）",4,20,1,v=>v.toFixed(0)],
+ ["ratePerMin","乘客到達率（人/分）",2,60,1,v=>v.toFixed(0)],
+ ["durationMin","模擬時長（分）",5,30,1,v=>v.toFixed(0)],
+ ["seed","隨機種子",1,999,1,v=>v.toFixed(0)]
+];
+const live={cfg:defaultConfig(),algorithm:"collective",sim:null,playing:true,speed:10,comparison:null};
+const ctlEls={};
+(function buildControls(){
+ const box=$("controls");
+ CTLS.forEach(([key,label,min,max,step,fmt])=>{
+  const div=document.createElement("div");div.className="ctl";
+  div.innerHTML="<label>"+label+"</label>";
+  const inp=document.createElement("input");inp.type="range";inp.id="rng_"+key;
+  inp.min=min;inp.max=max;inp.step=step;inp.value=live.cfg[key];
+  const out=document.createElement("output");out.id="out_"+key;out.textContent=fmt(live.cfg[key]);
+  div.appendChild(inp);div.appendChild(out);box.appendChild(div);
+  ctlEls[key]={inp,out,fmt};
+  inp.addEventListener("input",()=>{live.cfg[key]=parseFloat(inp.value);out.textContent=fmt(live.cfg[key]);});
+ });
+})();
+function restart(){
+ live.cfg.pattern=$("selPattern").value;
+ live.algorithm=$("selAlgo").value;
+ $("algoNote").textContent=ALGORITHMS[live.algorithm].note;
+ live.sim=createSimulation(live.cfg,live.algorithm,generatePassengers(live.cfg));
+}
+$("selPattern").addEventListener("change",restart);
+$("selAlgo").addEventListener("change",restart);
+$("btnRestart").addEventListener("click",restart);
+$("btnPlay").addEventListener("click",e=>{live.playing=!live.playing;e.target.textContent=live.playing?"⏸ 暫停":"▶ 播放";});
+$("rngSpeed").addEventListener("input",e=>{live.speed=parseFloat(e.target.value);$("speedVal").textContent=live.speed+"×";});
+function ctxOf(id){const c=$(id);return c&&c.getContext?c.getContext("2d"):null;}
+function drawShafts(){
+ const ctx=ctxOf("shafts");if(!ctx||!live.sim)return;
+ const W=900,H=520,sim=live.sim,cfg=live.cfg;
+ ctx.clearRect(0,0,W,H);
+ const top=26,bottom=H-30,fh=(bottom-top)/cfg.floors;
+ const yOf=f=>bottom-(f-0.5)*fh;
+ ctx.font="12px system-ui";
+ for(let f=1;f<=cfg.floors;f++){
+  const y=yOf(f);
+  ctx.strokeStyle=f===1?"#ffd166":"#22334a";ctx.lineWidth=f===1?2:1;
+  ctx.beginPath();ctx.moveTo(52,y+fh/2);ctx.lineTo(W-16,y+fh/2);ctx.stroke();
+  ctx.fillStyle="#9fb0c3";ctx.textAlign="right";ctx.fillText(f===1?"大廳 1":String(f),46,y+4);
+ }
+ const shaftW=(W-140)/cfg.cars;
+ const waitingByFloor={};
+ sim.passengers.forEach(p=>{if(p.car>=0&&p.pickup===null)
+   waitingByFloor[p.origin]=(waitingByFloor[p.origin]||0)+1;});
+ sim.cars.forEach((car,i)=>{
+  const x=70+i*shaftW+shaftW*0.18,w=shaftW*0.64;
+  ctx.strokeStyle="#2c3e52";ctx.strokeRect(x,top,w,bottom-top);
+  const y=yOf(car.floor),ch=Math.max(16,fh*0.9);
+  ctx.fillStyle=car.dwell>0?"#6ee7c8":"#ffd166";
+  ctx.fillRect(x+2,y-ch/2,w-4,ch);
+  ctx.fillStyle="#14100a";ctx.textAlign="center";ctx.font="bold 13px system-ui";
+  ctx.fillText((car.dir>0?"▲":car.dir<0?"▼":"●")+" "+car.onboard.length,x+w/2,y+4);
+  ctx.fillStyle="#9fb0c3";ctx.font="12px system-ui";
+  ctx.fillText("車 "+(i+1),x+w/2,bottom+18);
+ });
+ ctx.fillStyle="#ff7b7b";ctx.textAlign="left";ctx.font="12px system-ui";
+ Object.keys(waitingByFloor).forEach(f=>{
+  const n=waitingByFloor[f];
+  for(let k=0;k<Math.min(n,14);k++){ctx.beginPath();
+   ctx.arc(W-24-k*11,yOf(+f),4,0,7);ctx.fill();}
+  if(n>14)ctx.fillText(n,W-24-14*11-26,yOf(+f)+4);
+ });
+ ctx.fillStyle="#e9eff6";ctx.font="14px system-ui";
+ ctx.fillText(ALGORITHMS[live.algorithm].label+"　t = "+sim.t.toFixed(0)+" s",60,18);
+}
+function refreshLiveStats(){
+ const sim=live.sim;if(!sim)return;
+ const picked=sim.passengers.filter(p=>p.pickup!==null);
+ const done=sim.passengers.filter(p=>p.dropoff!==null);
+ const avg=a=>a.length?(a.reduce((s,x)=>s+x,0)/a.length).toFixed(1)+" s":"–";
+ $("stServed").textContent=done.length+" / "+sim.passengers.length;
+ $("stWaiting").textContent=String(picked.length?sim.passengers.filter(p=>p.car>=0&&p.pickup===null).length:0);
+ $("stWait").textContent=avg(picked.map(p=>p.pickup-p.arrival));
+ $("stTravel").textContent=avg(done.map(p=>p.dropoff-p.pickup));
+ $("clock").textContent=sim.served>=sim.passengers.length?"✅ 全部送達（t = "+sim.t.toFixed(0)+" s）":"";
+}
+function drawChart(){
+ const ctx=ctxOf("chart");if(!ctx||!live.comparison)return;
+ const W=900,H=280;ctx.clearRect(0,0,W,H);
+ const keys=Object.keys(ALGORITHMS);
+ const mx=Math.max.apply(null,keys.map(k=>live.comparison.results[k].avgWait+live.comparison.results[k].avgTravel))*1.15||1;
+ const bw=110,gap=(W-120-keys.length*bw*2)/(keys.length+1);
+ ctx.font="14px system-ui";
+ keys.forEach((k,i)=>{
+  const r=live.comparison.results[k],x=60+gap+i*(bw*2+gap);
+  const hW=r.avgWait/mx*(H-70),hT=r.avgTravel/mx*(H-70);
+  ctx.fillStyle="#ffd166";ctx.fillRect(x,H-44-hW,bw,hW);
+  ctx.fillStyle="#6ee7c8";ctx.fillRect(x+bw+6,H-44-hT,bw,hT);
+  ctx.fillStyle="#e9eff6";ctx.textAlign="center";
+  ctx.fillText(r.avgWait.toFixed(1),x+bw/2,H-50-hW);
+  ctx.fillText(r.avgTravel.toFixed(1),x+bw+6+bw/2,H-50-hT);
+  ctx.fillText(ALGORITHMS[k].label,x+bw+3,H-20);
+ });
+}
+function runCompareUI(){
+ live.cfg.pattern=$("selPattern").value;
+ live.comparison=runComparison(live.cfg);
+ const r=live.comparison.results;
+ $("compareNote").textContent="乘客 "+live.comparison.passengerCount+" 人，種子 "+live.cfg.seed+"，三種演算法使用完全相同的乘客流。";
+ $("cmpBody").innerHTML=Object.keys(ALGORITHMS).map(k=>{
+  const s=r[k];
+  return "<tr><td>"+ALGORITHMS[k].label+"</td><td>"+s.avgWait.toFixed(1)+" s</td><td>"+s.p95Wait.toFixed(1)+
+   " s</td><td>"+s.avgTravel.toFixed(1)+" s</td><td>"+s.avgTotal.toFixed(1)+" s</td><td>"+s.over60+
+   "</td><td>"+s.stops+"</td><td>"+s.distance.toFixed(0)+"</td></tr>";
+ }).join("");
+ drawChart();
+}
+$("btnCompare").addEventListener("click",runCompareUI);
+let lastTs=null;
+function frame(ts){
+ if(lastTs===null)lastTs=ts;
+ const dtReal=Math.min(0.05,(ts-lastTs)/1000);lastTs=ts;
+ if(live.playing&&live.sim&&live.sim.served<live.sim.passengers.length){
+  let remain=dtReal*live.speed;
+  while(remain>1e-9){const dt=Math.min(0.1,remain);stepSimulation(live.sim,dt);remain-=dt;}
+ }
+ drawShafts();refreshLiveStats();
+ if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);
+}
+restart();runCompareUI();
+if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);
+
+window.__app={mulberry32,ALGORITHMS,PATTERNS,defaultConfig,generatePassengers,createSimulation,
+ stopFloors,eligibleStops,routeSequence,routeLength,estimateTrip,assignmentScore,assignPassenger,nextTarget,
+ stepSimulation,computeStats,simulate,runComparison,live};
+</script>
+</body>
+</html>
